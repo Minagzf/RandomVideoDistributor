@@ -74,6 +74,7 @@ public partial class MainViewModel : ViewModelBase
         }
     }
 
+
     private static async Task<string?> PickFolderAsync(string title)
     {
         var window =
@@ -96,9 +97,10 @@ public partial class MainViewModel : ViewModelBase
             });
 
         return folders.Count > 0
-            ? folders[0].Path.LocalPath
+            ? folders[0].TryGetLocalPath()
             : null;
     }
+
 
     [RelayCommand]
     private async Task ScanVideos()
@@ -188,6 +190,7 @@ public partial class MainViewModel : ViewModelBase
             return;
         }
 
+
         string sourcePath = Path.GetFullPath(SourceFolder);
         string outputPath = Path.GetFullPath(OutputFolder);
 
@@ -198,13 +201,14 @@ public partial class MainViewModel : ViewModelBase
         if (relativePath == "." ||
             (!Path.IsPathRooted(relativePath) &&
              relativePath != ".." &&
-             relativePath.StartsWith(
+             !relativePath.StartsWith(
                  $"..{Path.DirectorySeparatorChar}",
                  StringComparison.Ordinal)))
         {
             StatusMessage = "اختر مجلد إخراج خارج مجلد المصدر.";
             return;
         }
+
 
         ProgressWindow? progressWindow = null;
 
