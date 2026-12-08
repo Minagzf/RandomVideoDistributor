@@ -6,23 +6,22 @@ using CommunityToolkit.Mvvm.Input;
 using RandomVideoDistributor.Models;
 using RandomVideoDistributor.Services;
 using RandomVideoDistributor.Views;
-using RandomVideoDistributor.ViewModels;
 using System;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
-
 
 namespace RandomVideoDistributor.ViewModels;
 
 public partial class MainViewModel : ViewModelBase
-
 {
     private VideoFileItem[] _scannedVideos = [];
     private readonly VideoExtensionSettingsService _settingsService = new();
     private readonly VideoReportService _reportService = new();
 
     private VideoExtensionSettings _extensionSettings = new();
+
     [ObservableProperty]
     public partial string? SourceFolder { get; set; }
 
@@ -41,8 +40,9 @@ public partial class MainViewModel : ViewModelBase
     [ObservableProperty]
     public partial string StatusMessage { get; set; }
         = "لم يتم فحص أي مجلد حتى الآن.";
+
     public MainViewModel()
-       : this(new VideoExtensionSettingsService().Load())
+        : this(new VideoExtensionSettingsService().Load())
     {
     }
 
@@ -74,7 +74,6 @@ public partial class MainViewModel : ViewModelBase
         }
     }
 
-
     private static async Task<string?> PickFolderAsync(string title)
     {
         var window =
@@ -101,7 +100,6 @@ public partial class MainViewModel : ViewModelBase
             : null;
     }
 
-
     [RelayCommand]
     private async Task ScanVideos()
     {
@@ -111,17 +109,15 @@ public partial class MainViewModel : ViewModelBase
             StatusMessage = "من فضلك اختر مجلد مصدر صالحًا.";
             return;
         }
+
         _extensionSettings = _settingsService.Load();
 
         StatusMessage = "جارٍ فحص الفيديوهات...";
         VideoCount = 0;
         OutputFolderCount = 0;
 
-
-
         try
         {
-
             var files = await Task.Run(() =>
                 Directory.EnumerateFiles(
                     SourceFolder,
@@ -142,11 +138,11 @@ public partial class MainViewModel : ViewModelBase
             VideoCount = files.Length;
 
             OutputFolderCount = VideoCount == 0 ||
-     VideosPerFolder is null ||
-     VideosPerFolder < 1
-     ? 0
-     : (int)Math.Ceiling(VideoCount / VideosPerFolder.Value);
-
+                                VideosPerFolder is null ||
+                                VideosPerFolder < 1
+                ? 0
+                : (int)Math.Ceiling(
+                    VideoCount / VideosPerFolder.Value);
 
             StatusMessage = VideoCount == 0
                 ? "اكتمل الفحص، ولم يتم العثور على فيديوهات مدعومة."
@@ -159,7 +155,6 @@ public partial class MainViewModel : ViewModelBase
     }
 
     [RelayCommand]
-
     private async Task DistributeVideos()
     {
         if (string.IsNullOrWhiteSpace(SourceFolder) ||
@@ -190,7 +185,6 @@ public partial class MainViewModel : ViewModelBase
             return;
         }
 
-
         string sourcePath = Path.GetFullPath(SourceFolder);
         string outputPath = Path.GetFullPath(OutputFolder);
 
@@ -209,30 +203,84 @@ public partial class MainViewModel : ViewModelBase
             return;
         }
 
-
         ProgressWindow? progressWindow = null;
+        bool allowProgressWindowClose = false;
+
+        using var cancellationTokenSource =
+            new CancellationTokenSource();
+
+        CancellationToken cancellationToken =
+            cancellationTokenSource.Token;
+
+        var progressViewModel = new ProgressViewModel
+        {
+            TotalVideos = _scannedVideos.Length,
+            IsPreparing = true,
+            IsCopying = false,
+            IsCancelling = false,
+            StatusMessage = "جارٍ تجهيز الملفات للنسخ والتوزيع..."
+        };
 
         try
         {
-            StatusMessage = "جارٍ تجهيز عملية النسخ...";
+            StatusMessage = "جارٍ تجهيز عملية التوزيع...";
 
-            // حساب إجمالي أحجام الفيديوهات بالبايت.
-            long totalBytes = _scannedVideos.Sum(
-                video => new FileInfo(video.FullPath).Length);
+            // عرض نافذة التقدم قبل بدء أي عمليات حسابية.
+            progressWindow = new ProgressWindow(progressViewModel);
 
-            // تجهيز نموذج بيانات نافذة التقدم.
-            var progressViewModel = new ProgressViewModel
+            // استقبال طلب الإلغاء من زر النافذة.
+            progressWindow.CancelRequested += (_, _) =>
             {
-                TotalVideos = _scannedVideos.Length
+                cancellationTokenSource.Cancel();
             };
+
+            // منع إغلاق النافذة أثناء تنفيذ العملية.
+            // الضغط على X أو Alt + F4 يطلب إلغاء العملية بدلًا من إغلاق النافذة.
+            progressWindow.Closing += (_, eventArgs) =>
+            {
+                if (allowProgressWindowClose)
+                {
+                    return;
+                }
+
+                eventArgs.Cancel = true;
+
+                if (!cancellationToken.IsCancellationRequested)
+                {
+                    progressViewModel.IsCancelling = true;
+                    progressViewModel.StatusMessage = "جارٍ إلغاء العملية...";
+
+                    cancellationTokenSource.Cancel();
+                }
+            };
+
+            progressWindow.Show();
+
+            // إتاحة الفرصة للواجهة لرسم النافذة قبل بدء التجهيز.
+            await Task.Delay(100);
+
+            cancellationToken.ThrowIfCancellationRequested();
+
+            // حساب إجمالي أحجام الملفات في الخلفية مع دعم الإلغاء.
+            long totalBytes = await Task.Run(() =>
+            {
+                long total = 0;
+
+                foreach (var video in _scannedVideos)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+
+                    total += new FileInfo(video.FullPath).Length;
+                }
+
+                return total;
+            }, cancellationToken);
+
+            cancellationToken.ThrowIfCancellationRequested();
 
             progressViewModel.InitializeProgress(totalBytes);
 
-            // إنشاء نافذة التقدم وعرضها.
-            progressWindow = new ProgressWindow(progressViewModel);
-            progressWindow.Show();
-
-            // استقبال تحديثات النسخ على واجهة المستخدم.
+            // استقبال تحديثات النسخ.
             var progress = new Progress<VideoCopyRecord>(record =>
             {
                 progressViewModel.UpdateCurrentFile(record);
@@ -252,25 +300,48 @@ public partial class MainViewModel : ViewModelBase
                 }
             });
 
-            StatusMessage = "جارٍ توزيع الفيديوهات ونسخها...";
+            // استقبال تحديثات مرحلة التجهيز.
+            var preparationProgress = new Progress<string>(message =>
+            {
+                const string copyingStartedMessage =
+                    "اكتمل تجهيز المجموعات، جارٍ بدء نسخ الفيديوهات...";
 
+                if (message == copyingStartedMessage)
+                {
+                    progressViewModel.StartCopying();
+                }
+                else
+                {
+                    progressViewModel.UpdatePreparationStatus(message);
+                }
+            });
+
+            StatusMessage = "جارٍ تجهيز مجموعات التوزيع...";
+
+            // تنفيذ عملية التوزيع في الخلفية مع تمرير آلية الإلغاء.
             var result = await Task.Run(() =>
                 VideoDistributionService.Distribute(
                     _scannedVideos,
                     (int)VideosPerFolder.Value,
                     outputPath,
-                    progress));
+                    progress,
+                    preparationProgress,
+                    cancellationToken),
+                cancellationToken);
 
+            cancellationToken.ThrowIfCancellationRequested();
 
-            // حفظ التقرير بعد انتهاء النسخ.
+            // انتهت عملية التوزيع؛ يمكن إغلاق نافذة التقدم الآن.
+            allowProgressWindowClose = true;
+            progressWindow.Close();
+            progressWindow = null;
+
+            StatusMessage = "اكتمل النسخ، جارٍ حفظ التقرير...";
+
+            // حفظ التقرير بعد اكتمال التوزيع بنجاح فقط.
             string reportPath = await Task.Run(() =>
                 _reportService.SaveCsvReport(result));
 
-            // إغلاق نافذة التقدم بعد اكتمال النسخ وحفظ التقرير.
-            progressWindow?.Close();
-            progressWindow = null;
-
-            // تحديث حالة العملية.
             StatusMessage =
                 $"اكتملت العملية. إجمالي الفيديوهات: {result.TotalVideos}، " +
                 $"نجح النسخ: {result.SuccessfulCopies}، " +
@@ -279,9 +350,11 @@ public partial class MainViewModel : ViewModelBase
                 $"تم حفظ التقرير في: {reportPath}";
 
             // تجهيز نافذة التقرير.
-            var reportViewModel = new DistributionReportViewModel(result, reportPath);
+            var reportViewModel =
+                new DistributionReportViewModel(result, reportPath);
 
-            var reportWindow = new DistributionReportWindow(reportViewModel);
+            var reportWindow =
+                new DistributionReportWindow(reportViewModel);
 
             // الحصول على النافذة الرئيسية لتكون مالك نافذة التقرير.
             var mainWindow =
@@ -289,7 +362,6 @@ public partial class MainViewModel : ViewModelBase
                     as Avalonia.Controls.ApplicationLifetimes
                         .IClassicDesktopStyleApplicationLifetime)?.MainWindow;
 
-            // عرض التقرير.
             if (mainWindow is not null)
             {
                 await reportWindow.ShowDialog(mainWindow);
@@ -298,14 +370,10 @@ public partial class MainViewModel : ViewModelBase
             {
                 reportWindow.Show();
             }
-
-
-            StatusMessage =
-                $"اكتملت العملية. إجمالي الفيديوهات: {result.TotalVideos}، " +
-                $"نجح النسخ: {result.SuccessfulCopies}، " +
-                $"فشل النسخ: {result.FailedCopies}، " +
-                $"عدد المجلدات: {result.CreatedFolderCount}.\n" +
-                $"تم حفظ التقرير في: {reportPath}";
+        }
+        catch (OperationCanceledException)
+        {
+            StatusMessage = "تم إلغاء عملية التوزيع.";
         }
         catch (Exception ex)
         {
@@ -313,9 +381,11 @@ public partial class MainViewModel : ViewModelBase
         }
         finally
         {
+            // السماح بالإغلاق البرمجي بعد انتهاء العملية أو إلغائها.
+            allowProgressWindowClose = true;
+
             progressWindow?.Close();
+            progressWindow = null;
         }
     }
-
-
 }

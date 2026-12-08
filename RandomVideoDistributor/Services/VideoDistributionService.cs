@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using RandomVideoDistributor.Models;
 
 namespace RandomVideoDistributor.Services;
@@ -13,7 +14,9 @@ public class VideoDistributionService
         IReadOnlyList<VideoFileItem> videos,
         int videosPerFolder,
         string outputFolder,
-        IProgress<VideoCopyRecord>? progress = null)
+        IProgress<VideoCopyRecord>? progress = null,
+        IProgress<string>? preparationProgress = null,
+        CancellationToken cancellationToken = default)
     {
         if (videosPerFolder < 1)
         {
@@ -28,9 +31,15 @@ public class VideoDistributionService
                 "لا توجد فيديوهات لتوزيعها.");
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
+
         Directory.CreateDirectory(outputFolder);
 
         string runFolder = CreateUniqueRunFolder(outputFolder);
+
+        string stagingFolder = Path.Combine(
+            runFolder,
+            "_Staging");
 
         var result = new VideoDistributionResult
         {
@@ -38,30 +47,40 @@ public class VideoDistributionService
             RunFolderPath = runFolder
         };
 
-        var random = Random.Shared;
-
-        // إنشاء مجموعات التوزيع وفق خوارزمية التشابه الحالية.
-        var groups = BuildDistributionGroups(
-            videos,
-            videosPerFolder,
-            random);
-
-        // مجلد مؤقت لمحاولات النسخ قبل نقل الملفات إلى أماكنها النهائية.
-        string stagingFolder = Path.Combine(
-            runFolder,
-            "_Staging");
-
-        Directory.CreateDirectory(stagingFolder);
-
-        int attemptIndex = 0;
-
         try
         {
+            var random = Random.Shared;
+
+            // تجهيز مجموعات التوزيع وفق خوارزمية التشابه الحالية.
+            preparationProgress?.Report(
+                "جارٍ حساب أوجه التشابه بين الفيديوهات...");
+
+            var groups = BuildDistributionGroups(
+                videos,
+                videosPerFolder,
+                random,
+                preparationProgress,
+                cancellationToken);
+
+            cancellationToken.ThrowIfCancellationRequested();
+
+            preparationProgress?.Report(
+                "اكتمل تجهيز المجموعات، جارٍ بدء نسخ الفيديوهات...");
+
+            // مجلد مؤقت لمحاولات النسخ قبل نقل الملفات إلى أماكنها النهائية.
+            Directory.CreateDirectory(stagingFolder);
+
+            int attemptIndex = 0;
+
             // المرور على الفيديوهات بترتيب المجموعات الناتج عن الخوارزمية.
             foreach (var group in groups)
             {
+                cancellationToken.ThrowIfCancellationRequested();
+
                 foreach (var video in group)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
+
                     attemptIndex++;
 
                     // تحديد المكان التالي بناءً على عدد النسخ الناجحة فقط.
@@ -84,7 +103,7 @@ public class VideoDistributionService
                         groupFolder,
                         newFileName);
 
-                    // اسم مؤقت فريد لكل محاولة، حتى لا تتداخل الملفات الفاشلة.
+                    // اسم مؤقت فريد لكل محاولة.
                     string temporaryFileName =
                         $"attempt_{attemptIndex:000000}{extension}";
 
@@ -102,6 +121,8 @@ public class VideoDistributionService
 
                     try
                     {
+                        cancellationToken.ThrowIfCancellationRequested();
+
                         record.TotalBytes =
                             new FileInfo(video.FullPath).Length;
 
@@ -110,7 +131,10 @@ public class VideoDistributionService
                             video.FullPath,
                             temporaryPath,
                             record,
-                            progress);
+                            progress,
+                            cancellationToken);
+
+                        cancellationToken.ThrowIfCancellationRequested();
 
                         // إنشاء مجلد الإخراج عند الحاجة.
                         Directory.CreateDirectory(groupFolder);
@@ -148,6 +172,8 @@ public class VideoDistributionService
                         }
                     }
 
+                    cancellationToken.ThrowIfCancellationRequested();
+
                     record.IsCompleted = true;
 
                     result.Records.Add(record);
@@ -155,10 +181,59 @@ public class VideoDistributionService
                     progress?.Report(record);
                 }
             }
+
+            cancellationToken.ThrowIfCancellationRequested();
+
+            // حذف أي مجلد إخراج فارغ نتج عن فشل عملية النقل النهائي.
+            foreach (string directory in Directory.GetDirectories(
+                runFolder,
+                "Group_*",
+                SearchOption.TopDirectoryOnly))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                if (!Directory.EnumerateFileSystemEntries(directory).Any())
+                {
+                    try
+                    {
+                        Directory.Delete(directory);
+                    }
+                    catch
+                    {
+                        // لا نوقف العملية بسبب تعذر حذف مجلد فارغ.
+                    }
+                }
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+
+            result.CreatedFolderCount = Directory.GetDirectories(
+                runFolder,
+                "Group_*",
+                SearchOption.TopDirectoryOnly).Length;
+
+            return result;
+        }
+        catch (OperationCanceledException)
+        {
+            // إلغاء العملية يعني حذف مجلد النتائج الذي أنشأته هذه المحاولة.
+            try
+            {
+                if (Directory.Exists(runFolder))
+                {
+                    Directory.Delete(runFolder, true);
+                }
+            }
+            catch
+            {
+                // لا نستبدل استثناء الإلغاء بمشكلة تنظيف الملفات.
+            }
+
+            throw;
         }
         finally
         {
-            // تنظيف المجلد المؤقت بعد انتهاء جميع المحاولات.
+            // تنظيف المجلد المؤقت بعد انتهاء العملية أو إلغائها.
             try
             {
                 if (Directory.Exists(stagingFolder))
@@ -171,33 +246,8 @@ public class VideoDistributionService
                 // لا نوقف العملية بسبب تعذر تنظيف الملفات المؤقتة.
             }
         }
-
-        // حذف أي مجلد إخراج فارغ نتج عن فشل عملية النقل النهائي.
-        foreach (string directory in Directory.GetDirectories(
-            runFolder,
-            "Group_*",
-            SearchOption.TopDirectoryOnly))
-        {
-            if (!Directory.EnumerateFileSystemEntries(directory).Any())
-            {
-                try
-                {
-                    Directory.Delete(directory);
-                }
-                catch
-                {
-                    // لا نوقف العملية بسبب تعذر حذف مجلد فارغ.
-                }
-            }
-        }
-
-        result.CreatedFolderCount = Directory.GetDirectories(
-            runFolder,
-            "Group_*",
-            SearchOption.TopDirectoryOnly).Length;
-
-        return result;
     }
+
     private static string CreateUniqueRunFolder(string outputFolder)
     {
         string baseName =
@@ -227,14 +277,15 @@ public class VideoDistributionService
         }
     }
 
-
-
-
     private static List<List<VideoFileItem>> BuildDistributionGroups(
         IReadOnlyList<VideoFileItem> videos,
         int videosPerFolder,
-        Random random)
+        Random random,
+        IProgress<string>? preparationProgress,
+        CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         int videoCount = videos.Count;
 
         int groupCount = (int)Math.Ceiling(
@@ -246,7 +297,15 @@ public class VideoDistributionService
 
         // حساب التشابه الشامل بين جميع أزواج الفيديوهات.
         double[,] similarityMatrix =
-            BuildSimilarityMatrix(videos);
+            BuildSimilarityMatrix(
+                videos,
+                preparationProgress,
+                cancellationToken);
+
+        cancellationToken.ThrowIfCancellationRequested();
+
+        preparationProgress?.Report(
+            "جارٍ ترتيب الفيديوهات وتجهيز مجموعات التوزيع...");
 
         // ترتيب الفيديوهات حسب مجموع مربعات التشابه
         // مع بقية الفيديوهات.
@@ -255,10 +314,17 @@ public class VideoDistributionService
 
         for (int i = 0; i < videoCount; i++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+
             double score = 0;
 
             for (int j = 0; j < videoCount; j++)
             {
+                if ((j & 255) == 0)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                }
+
                 if (i == j)
                     continue;
 
@@ -269,6 +335,8 @@ public class VideoDistributionService
 
             videoPriority.Add((i, score));
         }
+
+        cancellationToken.ThrowIfCancellationRequested();
 
         // خلط ترتيب التعادل قبل الترتيب حسب الأولوية.
         var orderedIndices = Enumerable.Range(0, videoCount).ToList();
@@ -282,6 +350,8 @@ public class VideoDistributionService
         orderedIndices = orderedIndices
             .OrderByDescending(index => priorityScores[index])
             .ToList();
+
+        cancellationToken.ThrowIfCancellationRequested();
 
         // تحديد سعة كل مجموعة.
         var groupCapacity = Enumerable.Repeat(
@@ -298,6 +368,8 @@ public class VideoDistributionService
         // التوزيع الأولي.
         foreach (int videoIndex in orderedIndices)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+
             int minimumGroupCount = int.MaxValue;
 
             for (int groupIndex = 0;
@@ -319,6 +391,8 @@ public class VideoDistributionService
                  groupIndex < groupCount;
                  groupIndex++)
             {
+                cancellationToken.ThrowIfCancellationRequested();
+
                 var group = groups[groupIndex];
 
                 if (group.Count != minimumGroupCount ||
@@ -350,6 +424,11 @@ public class VideoDistributionService
             // تحديث درجات التشابه للمجموعة بعد إضافة الفيديو.
             for (int i = 0; i < videoCount; i++)
             {
+                if ((i & 255) == 0)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                }
+
                 double similarity = similarityMatrix[videoIndex, i];
 
                 groupAffinity[bestGroupIndex, i] +=
@@ -357,18 +436,28 @@ public class VideoDistributionService
             }
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
+
         // تحسين التوزيع بالتبديل بين المجموعات.
+        preparationProgress?.Report(
+            "جارٍ تحسين توزيع الفيديوهات وتقليل التشابه داخل المجموعات...");
+
         OptimizeDistribution(
             groups,
             similarityMatrix,
             groupAffinity,
-            videos);
+            videos,
+            cancellationToken);
+
+        cancellationToken.ThrowIfCancellationRequested();
 
         return groups;
     }
 
     private static double[,] BuildSimilarityMatrix(
-        IReadOnlyList<VideoFileItem> videos)
+        IReadOnlyList<VideoFileItem> videos,
+        IProgress<string>? preparationProgress,
+        CancellationToken cancellationToken)
     {
         const double SourceAdjacencySimilarity = 0.65;
 
@@ -376,11 +465,21 @@ public class VideoDistributionService
 
         var matrix = new double[count, count];
 
+        preparationProgress?.Report(
+            "جارٍ حساب التشابه بين أزواج الفيديوهات...");
+
         // أولًا: حساب التشابه الطبيعي بين جميع أزواج الفيديوهات.
         for (int i = 0; i < count; i++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+
             for (int j = i + 1; j < count; j++)
             {
+                if ((j & 255) == 0)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                }
+
                 double similarity =
                     VideoSimilarityService.CalculateSimilarity(
                         videos[i],
@@ -391,6 +490,11 @@ public class VideoDistributionService
             }
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
+
+        preparationProgress?.Report(
+            "جارٍ تحليل ترتيب الملفات داخل مجلدات المصدر...");
+
         // ثانيًا: تجميع الفيديوهات حسب مجلد المصدر.
         var sourceGroups = Enumerable.Range(0, count)
             .GroupBy(
@@ -400,6 +504,8 @@ public class VideoDistributionService
 
         foreach (var sourceGroup in sourceGroups)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+
             // ترتيب ملفات كل مجلد أبجديًا حسب اسم الملف.
             var orderedIndices = sourceGroup
                 .OrderBy(
@@ -414,6 +520,8 @@ public class VideoDistributionService
             // زوجًا يستحق عقوبة عند اجتماعهما في مجموعة واحدة.
             for (int i = 0; i < orderedIndices.Length - 1; i++)
             {
+                cancellationToken.ThrowIfCancellationRequested();
+
                 int firstIndex = orderedIndices[i];
                 int secondIndex = orderedIndices[i + 1];
 
@@ -429,26 +537,26 @@ public class VideoDistributionService
         return matrix;
     }
 
-
     private static void OptimizeDistribution(
         List<List<VideoFileItem>> groups,
         double[,] similarityMatrix,
         double[,] groupAffinity,
-        IReadOnlyList<VideoFileItem> videos)
+        IReadOnlyList<VideoFileItem> videos,
+        CancellationToken cancellationToken)
     {
         int videoCount = videos.Count;
 
         // تحديد المجموعة والموقع الحالي لكل فيديو.
-        // إنشاء خريطة تربط كل فيديو بفهرسه الأصلي.
         var videoIndices = new Dictionary<VideoFileItem, int>(
             ReferenceEqualityComparer.Instance);
 
         for (int i = 0; i < videoCount; i++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+
             videoIndices.Add(videos[i], i);
         }
 
-        // تحديد المجموعة والموقع الحالي لكل فيديو.
         var groupOfVideo = new int[videoCount];
         var positionInGroup = new int[videoCount];
 
@@ -456,6 +564,8 @@ public class VideoDistributionService
              groupIndex < groups.Count;
              groupIndex++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+
             for (int position = 0;
                  position < groups[groupIndex].Count;
                  position++)
@@ -476,6 +586,8 @@ public class VideoDistributionService
         // البحث التكراري عن أفضل تبديل يحسن النتيجة.
         while (true)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+
             double bestDelta = -1e-12;
 
             int bestFirst = -1;
@@ -483,10 +595,17 @@ public class VideoDistributionService
 
             for (int i = 0; i < videoCount; i++)
             {
+                cancellationToken.ThrowIfCancellationRequested();
+
                 int candidateFirstGroupIndex = groupOfVideo[i];
 
                 for (int j = i + 1; j < videoCount; j++)
                 {
+                    if ((j & 255) == 0)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                    }
+
                     int candidateSecondGroupIndex = groupOfVideo[j];
 
                     if (candidateFirstGroupIndex == candidateSecondGroupIndex)
@@ -499,11 +618,11 @@ public class VideoDistributionService
                         pairSimilarity * pairSimilarity;
 
                     double delta =
-     groupAffinity[candidateFirstGroupIndex, j]
-     - groupAffinity[candidateFirstGroupIndex, i]
-     + groupAffinity[candidateSecondGroupIndex, i]
-     - groupAffinity[candidateSecondGroupIndex, j]
-     - (2.0 * pairScore);
+                        groupAffinity[candidateFirstGroupIndex, j]
+                        - groupAffinity[candidateFirstGroupIndex, i]
+                        + groupAffinity[candidateSecondGroupIndex, i]
+                        - groupAffinity[candidateSecondGroupIndex, j]
+                        - (2.0 * pairScore);
 
                     if (delta < bestDelta)
                     {
@@ -543,6 +662,11 @@ public class VideoDistributionService
             // تحديث درجات التشابه بعد التبديل.
             for (int i = 0; i < videoCount; i++)
             {
+                if ((i & 255) == 0)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                }
+
                 double firstSimilarity =
                     similarityMatrix[i, first];
 
@@ -563,7 +687,8 @@ public class VideoDistributionService
         string sourcePath,
         string destinationPath,
         VideoCopyRecord record,
-        IProgress<VideoCopyRecord>? progress)
+        IProgress<VideoCopyRecord>? progress,
+        CancellationToken cancellationToken)
     {
         const int bufferSize = 1024 * 1024;
 
@@ -572,6 +697,8 @@ public class VideoDistributionService
 
         try
         {
+            cancellationToken.ThrowIfCancellationRequested();
+
             using var source = new FileStream(
                 sourcePath,
                 FileMode.Open,
@@ -592,9 +719,20 @@ public class VideoDistributionService
 
             int bytesRead;
 
-            while ((bytesRead = source.Read(
-                buffer, 0, buffer.Length)) > 0)
+            while (true)
             {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                bytesRead = source.Read(
+                    buffer,
+                    0,
+                    buffer.Length);
+
+                if (bytesRead == 0)
+                    break;
+
+                cancellationToken.ThrowIfCancellationRequested();
+
                 destination.Write(buffer, 0, bytesRead);
 
                 record.BytesCopied += bytesRead;
@@ -610,6 +748,8 @@ public class VideoDistributionService
                     IsCompleted = false
                 });
             }
+
+            cancellationToken.ThrowIfCancellationRequested();
 
             destination.Flush();
         }

@@ -1,3 +1,4 @@
+
 <Window
     xmlns="https://github.com/avaloniaui"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -16,23 +17,53 @@
           Margin="20"
           RowSpacing="15">
 
+        <!-- Operation Status -->
         <TextBlock
             Grid.Row="0"
-            Text="جارٍ نسخ الفيديوهات..."
+            Text="{Binding StatusMessage}"
             FontSize="22"
             FontWeight="Bold"
-            HorizontalAlignment="Center"/>
+            HorizontalAlignment="Center"
+            TextAlignment="Center"
+            TextWrapping="Wrap"/>
 
-        <StackPanel Grid.Row="1" Spacing="15">
+        <!-- Preparation Stage -->
+        <StackPanel
+            Grid.Row="1"
+            Spacing="15"
+            IsVisible="{Binding IsPreparing}">
+
+            <TextBlock
+                Text="يتم تجهيز بيانات الفيديوهات وتحليل التشابه بينها وتجهيز مجموعات التوزيع."
+                TextWrapping="Wrap"
+                HorizontalAlignment="Center"
+                TextAlignment="Center"/>
+
+            <ProgressBar
+                IsIndeterminate="True"
+                Height="14"/>
+
+        </StackPanel>
+
+        <!-- Copying Stage -->
+        <StackPanel
+            Grid.Row="1"
+            Spacing="15"
+            IsVisible="{Binding IsCopying}">
 
             <!-- Current File Progress -->
             <StackPanel Spacing="7">
-                <Grid ColumnDefinitions="*,Auto">
-                    <TextBlock Text="تقدم الملف الحالي"
-                               FontWeight="Bold"/>
 
-                    <TextBlock Grid.Column="1"
-                               Text="{Binding CurrentFileProgress, StringFormat='{}{0:F1}%'}"/>
+                <Grid ColumnDefinitions="*,Auto">
+
+                    <TextBlock
+                        Text="تقدم الملف الحالي"
+                        FontWeight="Bold"/>
+
+                    <TextBlock
+                        Grid.Column="1"
+                        Text="{Binding CurrentFileProgress, StringFormat='{}{0:F1}%'}"/>
+
                 </Grid>
 
                 <ProgressBar
@@ -40,16 +71,22 @@
                     Maximum="100"
                     Value="{Binding CurrentFileProgress}"
                     Height="14"/>
+
             </StackPanel>
 
             <!-- Overall Progress -->
             <StackPanel Spacing="7">
-                <Grid ColumnDefinitions="*,Auto">
-                    <TextBlock Text="تقدم العملية بالكامل"
-                               FontWeight="Bold"/>
 
-                    <TextBlock Grid.Column="1"
-                               Text="{Binding OverallProgress, StringFormat='{}{0:F1}%'}"/>
+                <Grid ColumnDefinitions="*,Auto">
+
+                    <TextBlock
+                        Text="تقدم العملية بالكامل"
+                        FontWeight="Bold"/>
+
+                    <TextBlock
+                        Grid.Column="1"
+                        Text="{Binding OverallProgress, StringFormat='{}{0:F1}%'}"/>
+
                 </Grid>
 
                 <ProgressBar
@@ -61,80 +98,121 @@
                 <TextBlock
                     Text="{Binding ProcessedVideos, StringFormat='تمت معالجة {0} فيديو'}"
                     HorizontalAlignment="Center"/>
+
             </StackPanel>
 
         </StackPanel>
 
-<Border Grid.Row="2"
-        BorderThickness="1"
-        BorderBrush="Gray"
-        Padding="15"
-        CornerRadius="6">
+        <!-- Current Video Information -->
+        <Border
+            Grid.Row="2"
+            BorderThickness="1"
+            BorderBrush="Gray"
+            Padding="15"
+            CornerRadius="6"
+            IsVisible="{Binding IsCopying}">
 
-    <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <ScrollViewer VerticalScrollBarVisibility="Auto">
 
-        <StackPanel Spacing="10">
+                <StackPanel Spacing="10">
 
-            <TextBlock Text="معلومات الفيديو الحالي"
-                       FontWeight="Bold"
-                       FontSize="16"/>
+                    <TextBlock
+                        Text="معلومات الفيديو الحالي"
+                        FontWeight="Bold"
+                        FontSize="16"/>
 
-            <TextBlock Text="اسم الملف الأصلي:"
-                       FontWeight="Bold"/>
-            <TextBlock Text="{Binding CurrentFileName}"
-                       TextWrapping="Wrap"/>
+                    <TextBlock
+                        Text="اسم الملف الأصلي:"
+                        FontWeight="Bold"/>
 
-            <TextBlock Text="المسار الأصلي:"
-                       FontWeight="Bold"/>
-            <TextBlock Text="{Binding OriginalPath}"
-                       TextWrapping="Wrap"/>
+                    <TextBlock
+                        Text="{Binding CurrentFileName}"
+                        TextWrapping="Wrap"/>
 
-            <TextBlock Text="الاسم الجديد:"
-                       FontWeight="Bold"/>
-            <TextBlock Text="{Binding NewFileName}"
-                       TextWrapping="Wrap"/>
+                    <TextBlock
+                        Text="المسار الأصلي:"
+                        FontWeight="Bold"/>
 
-            <TextBlock Text="مسار الوجهة:"
-                       FontWeight="Bold"/>
-            <TextBlock Text="{Binding DestinationPath}"
-                       TextWrapping="Wrap"/>
+                    <TextBlock
+                        Text="{Binding OriginalPath}"
+                        TextWrapping="Wrap"/>
 
-            <Separator Margin="0,8"/>
+                    <TextBlock
+                        Text="الاسم الجديد:"
+                        FontWeight="Bold"/>
 
-            <TextBlock Text="آخر عملية نسخ فاشلة"
-                       FontWeight="Bold"
-                       Foreground="#B45309"
-                       FontSize="15"/>
+                    <TextBlock
+                        Text="{Binding NewFileName}"
+                        TextWrapping="Wrap"/>
 
-            <TextBlock Text="{Binding LastFailedFileName}"
-                       FontWeight="Bold"
-                       TextWrapping="Wrap"/>
+                    <TextBlock
+                        Text="مسار الوجهة:"
+                        FontWeight="Bold"/>
 
-            <TextBlock Text="{Binding LastFailureMessage}"
-                       TextWrapping="Wrap"/>
+                    <TextBlock
+                        Text="{Binding DestinationPath}"
+                        TextWrapping="Wrap"/>
 
-        </StackPanel>
+                    <Separator Margin="0,8"/>
 
-    </ScrollViewer>
+                    <TextBlock
+                        Text="آخر عملية نسخ فاشلة"
+                        FontWeight="Bold"
+                        Foreground="#B45309"
+                        FontSize="15"/>
 
-</Border>
+                    <TextBlock
+                        Text="{Binding LastFailedFileName}"
+                        FontWeight="Bold"
+                        TextWrapping="Wrap"/>
 
+                    <TextBlock
+                        Text="{Binding LastFailureMessage}"
+                        TextWrapping="Wrap"/>
 
-        <Grid Grid.Row="3" ColumnDefinitions="*,*,*">
+                </StackPanel>
 
-            <TextBlock
-                Text="{Binding SuccessfulCopies, StringFormat='ناجح: {0}'}"
-                HorizontalAlignment="Center"/>
+            </ScrollViewer>
 
-            <TextBlock Grid.Column="1"
-                       Text="{Binding FailedCopies, StringFormat='فاشل: {0}'}"
-                       HorizontalAlignment="Center"/>
+        </Border>
 
-            <TextBlock Grid.Column="2"
-                       Text="{Binding TotalVideos, StringFormat='الإجمالي: {0}'}"
-                       HorizontalAlignment="Center"/>
+        <!-- Footer -->
+        <Grid
+            Grid.Row="3"
+            ColumnDefinitions="*,Auto"
+            ColumnSpacing="15">
+
+            <Grid
+                ColumnDefinitions="*,*,*"
+                VerticalAlignment="Center">
+
+                <TextBlock
+                    Text="{Binding SuccessfulCopies, StringFormat='ناجح: {0}'}"
+                    HorizontalAlignment="Center"/>
+
+                <TextBlock
+                    Grid.Column="1"
+                    Text="{Binding FailedCopies, StringFormat='فاشل: {0}'}"
+                    HorizontalAlignment="Center"/>
+
+                <TextBlock
+                    Grid.Column="2"
+                    Text="{Binding TotalVideos, StringFormat='الإجمالي: {0}'}"
+                    HorizontalAlignment="Center"/>
+
+            </Grid>
+
+            <Button
+                Grid.Column="1"
+                Content="إلغاء"
+                Width="100"
+                Padding="12,6"
+                Background="#B91C1C"
+                Foreground="White"
+                Click="CancelButton_Click"/>
 
         </Grid>
 
     </Grid>
+
 </Window>

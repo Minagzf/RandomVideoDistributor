@@ -7,7 +7,23 @@ namespace RandomVideoDistributor.ViewModels;
 
 public partial class ProgressViewModel : ViewModelBase
 {
+    // Operation stages
+
+    [ObservableProperty]
+    public partial bool IsPreparing { get; set; } = true;
+
+    [ObservableProperty]
+    public partial bool IsCopying { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsCancelling { get; set; }
+
+    [ObservableProperty]
+    public partial string StatusMessage { get; set; }
+        = "جارٍ تجهيز الملفات للنسخ والتوزيع...";
+
     // Progress percentages
+
     [ObservableProperty]
     public partial double CurrentFileProgress { get; set; }
 
@@ -15,6 +31,7 @@ public partial class ProgressViewModel : ViewModelBase
     public partial double OverallProgress { get; set; }
 
     // Video counters
+
     [ObservableProperty]
     public partial int TotalVideos { get; set; }
 
@@ -29,13 +46,14 @@ public partial class ProgressViewModel : ViewModelBase
 
     [ObservableProperty]
     public partial string LastFailedFileName { get; set; }
-    = "لا توجد ملفات فاشلة حتى الآن";
+        = "لا توجد ملفات فاشلة حتى الآن";
 
     [ObservableProperty]
     public partial string LastFailureMessage { get; set; }
         = "—";
 
     // Current video information
+
     [ObservableProperty]
     public partial string CurrentFileName { get; set; }
         = "لم يبدأ النسخ بعد";
@@ -50,16 +68,37 @@ public partial class ProgressViewModel : ViewModelBase
     public partial string DestinationPath { get; set; } = "—";
 
     // Overall data size
+
     [ObservableProperty]
     public partial long TotalBytes { get; set; }
 
-    
     [ObservableProperty]
     public partial long ProcessedBytes { get; set; }
+
     // Internal tracking
+
     private string? _lastReportedFilePath;
     private long _lastReportedFileBytes;
     private bool _lastFileCompleted;
+
+    // Update preparation status
+
+    public void UpdatePreparationStatus(string message)
+    {
+        if (IsPreparing)
+        {
+            StatusMessage = message;
+        }
+    }
+
+    // Switch from preparation to copying
+
+    public void StartCopying()
+    {
+        IsPreparing = false;
+        IsCopying = true;
+        StatusMessage = "جارٍ نسخ الفيديوهات...";
+    }
 
     // Initialize progress before copying starts
 
@@ -74,16 +113,16 @@ public partial class ProgressViewModel : ViewModelBase
         ProcessedVideos = 0;
         SuccessfulCopies = 0;
         FailedCopies = 0;
+
         LastFailedFileName = "لا توجد ملفات فاشلة حتى الآن";
         LastFailureMessage = "—";
-        _lastFileCompleted = false;
 
+        _lastFileCompleted = false;
         _lastReportedFilePath = null;
         _lastReportedFileBytes = 0;
     }
 
     // Update current video and overall progress
-
 
     public void UpdateCurrentFile(VideoCopyRecord record)
     {
@@ -135,6 +174,4 @@ public partial class ProgressViewModel : ViewModelBase
             ? Math.Min(100, ProcessedBytes * 100.0 / TotalBytes)
             : 0;
     }
-
-
 }
