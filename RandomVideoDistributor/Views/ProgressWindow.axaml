@@ -11,6 +11,7 @@
     MinWidth="550"
     MinHeight="480"
     WindowStartupLocation="CenterOwner"
+    ShowInTaskbar="False"
     CanResize="False">
 
     <Grid RowDefinitions="Auto,Auto,*,Auto"

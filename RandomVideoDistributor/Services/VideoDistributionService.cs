@@ -268,7 +268,7 @@ public class VideoDistributionService
         return candidate;
     }
 
-    private static void Shuffle<T>(IList<T> items, Random random)
+    private static void Shuffle<T>(List<T> items, Random random)
     {
         for (int i = items.Count - 1; i > 0; i--)
         {
@@ -347,13 +347,19 @@ public class VideoDistributionService
             item => item.Index,
             item => item.Score);
 
-        orderedIndices = orderedIndices
-            .OrderByDescending(index => priorityScores[index])
-            .ToList();
+
+
+
+
+        orderedIndices = [.. orderedIndices.OrderByDescending(index => priorityScores[index])];
 
         cancellationToken.ThrowIfCancellationRequested();
 
         // تحديد سعة كل مجموعة.
+
+
+
+
         var groupCapacity = Enumerable.Repeat(
             videosPerFolder,
             groupCount).ToArray();

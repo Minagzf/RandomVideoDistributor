@@ -254,8 +254,19 @@ public partial class MainViewModel : ViewModelBase
                 }
             };
 
-            progressWindow.Show();
+            var progressOwnerWindow =
+                (App.Current?.ApplicationLifetime
+                    as Avalonia.Controls.ApplicationLifetimes
+                        .IClassicDesktopStyleApplicationLifetime)?.MainWindow;
 
+            if (progressOwnerWindow is not null)
+            {
+                progressWindow.Show(progressOwnerWindow);
+            }
+            else
+            {
+                progressWindow.Show();
+            }
             // إتاحة الفرصة للواجهة لرسم النافذة قبل بدء التجهيز.
             await Task.Delay(100);
 

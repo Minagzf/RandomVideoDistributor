@@ -8,6 +8,7 @@
         Height="600"
         MinWidth="400"
         MinHeight="600"
+        ShowInTaskbar="False"
         WindowStartupLocation="CenterOwner">
 
     <Grid RowDefinitions="Auto,*,Auto"

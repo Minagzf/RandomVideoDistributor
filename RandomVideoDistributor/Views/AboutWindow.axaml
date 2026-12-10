@@ -12,6 +12,7 @@
         MaxHeight="390"
         WindowStartupLocation="CenterOwner"
         CanResize="False"
+        ShowInTaskbar="False"
         Background="#080D25">
 
     <Border Padding="30"
